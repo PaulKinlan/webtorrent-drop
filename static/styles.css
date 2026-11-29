@@ -887,3 +887,101 @@ body.viewer {
     scroll-behavior: auto !important;
   }
 }
+
+/* Live seed-health HUD (hud.js). */
+.hud {
+  margin: 1rem 0 0;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--card) 85%, var(--bg));
+}
+.hud__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem 1rem;
+  margin: 0;
+}
+.hud__item {
+  min-width: 0;
+}
+.hud__item--wide {
+  grid-column: span 3;
+}
+.hud dt {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.hud dd {
+  margin: 0.1rem 0 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.hud__tracker::before {
+  content: "";
+  display: inline-block;
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-right: 0.45rem;
+  border-radius: 50%;
+  background: var(--muted);
+  vertical-align: 0.05em;
+}
+.hud__tracker[data-state="ok"]::before {
+  background: var(--ok);
+}
+.hud__tracker[data-state="fallback"]::before {
+  background: var(--warn);
+}
+.hud__tracker[data-state="down"]::before {
+  background: var(--err);
+}
+@media (max-width: 30rem) {
+  .hud__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hud__item--wide {
+    grid-column: span 2;
+  }
+}
+
+.toggle__note {
+  margin: 0.35rem 0 0;
+  font-size: 0.8rem;
+}
+.toggle__note:empty {
+  display: none;
+}
+
+/* QR share dialog. The code itself is always dark-on-white for scanner contrast. */
+.qr-dialog__code {
+  display: grid;
+  place-items: center;
+  margin: 0.75rem auto;
+  padding: 0.5rem;
+  max-width: 18rem;
+  background: #fff;
+  border-radius: 10px;
+}
+.qr-dialog__code svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+.qr-dialog__url {
+  margin: 0.25rem 0;
+  text-align: center;
+}
+.qr-dialog__url code {
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+.qr-dialog__hint {
+  font-size: 0.8rem;
+  text-align: center;
+  margin: 0.25rem 0 1rem;
+}

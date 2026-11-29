@@ -93,6 +93,30 @@
               </svg>
               <span>Copy</span>
             </button>
+            <button
+              type="button"
+              id="qrBtn"
+              class="btn"
+              aria-haspopup="dialog"
+              aria-controls="qrDialog"
+              title="Show a QR code for this link"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="3" y="3" width="7" height="7" rx="1" />
+                <rect x="14" y="3" width="7" height="7" rx="1" />
+                <rect x="3" y="14" width="7" height="7" rx="1" />
+                <path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3" />
+              </svg>
+              <span>QR</span>
+            </button>
             <a id="open" class="btn" target="_blank" rel="noopener noreferrer">
               <svg
                 viewBox="0 0 24 24"
@@ -163,6 +187,33 @@
             </div>
           </div>
 
+          <!-- Live seed health. Not aria-live: it ticks every second; key moments (first peer,
+               tracker state changes) are announced through #liveAnnounce instead. -->
+          <section id="hud" class="hud" hidden aria-label="Seeding health">
+            <dl class="hud__grid">
+              <div class="hud__item">
+                <dt>Peers</dt>
+                <dd id="hudPeers">0</dd>
+              </div>
+              <div class="hud__item">
+                <dt>Uploaded</dt>
+                <dd id="hudUploaded">0 B</dd>
+              </div>
+              <div class="hud__item">
+                <dt>Upload rate</dt>
+                <dd id="hudRate">0 B/s</dd>
+              </div>
+              <div class="hud__item hud__item--wide">
+                <dt>Tracker</dt>
+                <dd id="hudTracker" class="hud__tracker" data-state="connecting">Connecting to trackers…</dd>
+              </div>
+              <div class="hud__item hud__item--wide">
+                <dt>Swarm</dt>
+                <dd id="hudSwarm">—</dd>
+              </div>
+            </dl>
+          </section>
+
           <p class="warn">
             <svg
               viewBox="0 0 24 24"
@@ -190,6 +241,14 @@
             <span>Keep this site alive across reloads (saves a copy in this browser, re-seeds on
               reload)</span>
           </label>
+
+          <!-- Hidden unless the Screen Wake Lock API exists (see wakelock.js). -->
+          <label class="toggle" id="wakeToggle" hidden>
+            <input type="checkbox" id="wakeLock" role="switch" aria-describedby="wakeNote">
+            <span>Keep this tab awake while seeding (stops the screen sleeping, which can pause
+              the tab)</span>
+          </label>
+          <p class="muted toggle__note" id="wakeNote" aria-live="polite"></p>
         </div>
 
         <ul id="files" class="files" aria-label="Included files"></ul>
@@ -224,6 +283,21 @@
           <div class="confirm__actions">
             <button value="cancel" class="btn">Cancel</button>
             <button value="share" class="btn btn--primary" autofocus>Share</button>
+          </div>
+        </form>
+      </dialog>
+
+      <!-- QR share. showModal() gives focus trapping + Esc-to-close; closedby="any" adds
+           light dismiss (JS fallback where unsupported). Focus returns to the QR button. -->
+      <dialog id="qrDialog" class="confirm qr-dialog" closedby="any" aria-labelledby="qrTitle">
+        <form method="dialog">
+          <h2 id="qrTitle">Scan to open this site</h2>
+          <div id="qrCode" class="qr-dialog__code"></div>
+          <p class="qr-dialog__url"><code id="qrUrl"></code></p>
+          <p class="muted qr-dialog__hint">Point a phone camera at the code. It works only while this
+            tab keeps seeding.</p>
+          <div class="confirm__actions">
+            <button value="close" class="btn btn--primary" id="qrClose" autofocus>Close</button>
           </div>
         </form>
       </dialog>

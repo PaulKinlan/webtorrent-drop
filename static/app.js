@@ -3,18 +3,24 @@
 // imported here rather than loaded as a classic <script> (which throws on `export`).
 import WebTorrent from "/vendor/webtorrent.v2.min.js";
 import {
+  addOwnTracker,
   commonRoot,
   formatBytes,
   generateIndexHtml,
   LOG,
   mimeFor,
+  ownTrackerUrl,
   randomKey,
   sha256Hex,
   shareUrl,
   shareUrls,
   TRACKERS,
+  trackersFor,
 } from "/common.js";
+import { bindSeedHud } from "/hud.js";
+import { encodeQR, qrToSvgPath } from "/qr.js";
 import { track } from "/telemetry.js";
+import { createWakeLock } from "/wakelock.js";
 
 /**
  * Register a freshly-seeded site and hand back the owner's private activity-log URL.
@@ -113,6 +119,21 @@ const copyAltEl = document.getElementById("copyAlt");
 const shareHashEl = document.getElementById("shareHash");
 const copyHashEl = document.getElementById("copyHash");
 const shareModeNoteEl = document.getElementById("shareModeNote");
+const hudEls = {
+  root: document.getElementById("hud"),
+  peers: document.getElementById("hudPeers"),
+  tracker: document.getElementById("hudTracker"),
+  uploaded: document.getElementById("hudUploaded"),
+  rate: document.getElementById("hudRate"),
+  swarm: document.getElementById("hudSwarm"),
+};
+const qrBtnEl = document.getElementById("qrBtn");
+const qrDialogEl = document.getElementById("qrDialog");
+const qrCodeEl = document.getElementById("qrCode");
+const qrUrlEl = document.getElementById("qrUrl");
+const wakeToggleEl = document.getElementById("wakeToggle");
+const wakeLockEl = document.getElementById("wakeLock");
+const wakeNoteEl = document.getElementById("wakeNote");
 
 function announce(msg) {
   if (!liveAnnounceEl || !msg) return;
@@ -229,7 +250,7 @@ async function restorePersisted() {
       if (!files.length) continue;
       restoredStats.set(infoHash, "starting…");
       renderRestored();
-      getClient().seed(files, { name: name || undefined, announce: TRACKERS }, (t) => {
+      getClient().seed(files, { name: name || undefined, announce: trackersFor(infoHash) }, (t) => {
         if (t.infoHash.toLowerCase() !== infoHash.toLowerCase()) {
           console.warn(LOG, "persisted reseed infohash mismatch:", t.infoHash, "vs", infoHash);
           restoredStats.set(infoHash, "hash mismatch");
@@ -310,14 +331,93 @@ if (shareBtnEl && "share" in navigator) {
 
 // Safari has no `closedby` support yet, so add the light-dismiss (click-outside) fallback.
 if (!("closedBy" in HTMLDialogElement.prototype)) {
-  confirmEl.addEventListener("click", (e) => {
-    if (e.target !== confirmEl) return; // clicks inside the form bubble to the dialog
-    const r = confirmEl.getBoundingClientRect();
-    const inside = r.top <= e.clientY && e.clientY <= r.top + r.height &&
-      r.left <= e.clientX && e.clientX <= r.left + r.width;
-    if (!inside) confirmEl.close("cancel");
+  for (const dialog of [confirmEl, qrDialogEl].filter(Boolean)) {
+    dialog.addEventListener("click", (e) => {
+      if (e.target !== dialog) return; // clicks inside the form bubble to the dialog
+      const r = dialog.getBoundingClientRect();
+      const inside = r.top <= e.clientY && e.clientY <= r.top + r.height &&
+        r.left <= e.clientX && e.clientX <= r.left + r.width;
+      if (!inside) dialog.close("cancel");
+    });
+  }
+}
+
+// ── QR share ───────────────────────────────────────────────────────────────────────────
+// A zero-dependency QR encoder (qr.js) renders the share URL as an inline SVG built with DOM
+// APIs (no innerHTML, no external image). showModal() traps focus and closes on Esc; focus is
+// handed back to the QR button when the dialog closes.
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function renderQr(text) {
+  const qr = encodeQR(text, { ecc: "M" });
+  const border = 4;
+  const n = qr.size + border * 2;
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${n} ${n}`);
+  svg.setAttribute("shape-rendering", "crispEdges");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `QR code for ${text}`);
+  const bg = document.createElementNS(SVG_NS, "rect");
+  bg.setAttribute("width", String(n));
+  bg.setAttribute("height", String(n));
+  bg.setAttribute("fill", "#fff");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", qrToSvgPath(qr, { border }));
+  path.setAttribute("fill", "#000");
+  svg.append(bg, path);
+  qrCodeEl.replaceChildren(svg);
+  qrUrlEl.textContent = text;
+  return qr;
+}
+
+if (qrBtnEl && qrDialogEl) {
+  qrBtnEl.addEventListener("click", () => {
+    if (!urlEl.value) return;
+    try {
+      renderQr(urlEl.value);
+    } catch (err) {
+      console.warn(LOG, "QR encode failed:", err);
+      announce("Could not make a QR code for this link.");
+      return;
+    }
+    qrDialogEl.showModal();
+    track("qr-open", {});
+  });
+  qrDialogEl.addEventListener("close", () => qrBtnEl.focus());
+}
+
+// ── Keep tab awake (Screen Wake Lock) ─────────────────────────────────────────────────
+// Opt-in. Hidden entirely where the API does not exist. The lock is re-acquired whenever the
+// tab becomes visible again (browsers drop it on hide).
+const wakeLock = createWakeLock({
+  onChange({ enabled, active, error }) {
+    if (!wakeLockEl) return;
+    wakeLockEl.checked = enabled;
+    if (error) {
+      wakeNoteEl.textContent = `The browser refused to keep the screen awake (${
+        error.name || "error"
+      }).`;
+    } else if (enabled && !active) {
+      wakeNoteEl.textContent = "Paused while the tab is hidden; resumes when you come back.";
+    } else {
+      wakeNoteEl.textContent = "";
+    }
+  },
+});
+if (wakeToggleEl && wakeLockEl && wakeLock.supported) {
+  wakeToggleEl.hidden = false;
+  wakeLockEl.addEventListener("change", async () => {
+    if (wakeLockEl.checked) {
+      const ok = await wakeLock.enable();
+      if (ok) announce("Keeping this tab awake while it seeds.");
+    } else {
+      await wakeLock.disable();
+      announce("This tab may sleep again.");
+    }
   });
 }
+
+let stopHud = null;
 
 /** Ask the user to confirm before a folder is shared publicly. Resolves true to proceed. */
 function confirmUpload(files) {
@@ -477,7 +577,9 @@ function seed(files) {
     return fail("WebTorrent could not start in this browser: " + (err.message || err));
   }
 
-  wt.seed(files, { name, announce: TRACKERS }, (torrent) => {
+  // Public trackers go in now; our own /_tracker/<infohash> is prepended (and so announced
+  // to first) the moment WebTorrent knows the infohash. See addOwnTracker in common.js.
+  addOwnTracker(wt.seed(files, { name, announce: TRACKERS }, (torrent) => {
     console.log(LOG, "seeding", torrent.infoHash, torrent.magnetURI);
     track("seed-ready", {
       infoHash: torrent.infoHash,
@@ -551,7 +653,16 @@ function seed(files) {
     });
     clearInterval(statsTimer);
     statsTimer = setInterval(tick, 2000);
-  });
+
+    // Live seed-health HUD: peers, tracker reachability (built-in first), bytes sent, swarm.
+    stopHud?.();
+    if (hudEls.root) {
+      stopHud = bindSeedHud(hudEls, torrent, {
+        ownUrl: ownTrackerUrl(torrent.infoHash),
+        formatBytes,
+      });
+    }
+  }));
 }
 
 // Warn before the tab closes, because closing it kills the site.
@@ -654,15 +765,18 @@ globalThis.__wtdSeed = (specs) => {
   const all = hasIndex ? files : [generateIndexFile(files, root), ...files];
   return new Promise((resolve, reject) => {
     try {
-      getClient().seed(all, { name: root || undefined, announce: TRACKERS }, (torrent) => {
-        registerSite(torrent.infoHash, siteMeta(all, root));
-        resolve({
-          infoHash: torrent.infoHash,
-          magnet: torrent.magnetURI,
-          url: shareUrl(torrent.infoHash),
-          files: all.map((f) => f.fullPath),
-        });
-      });
+      addOwnTracker(
+        getClient().seed(all, { name: root || undefined, announce: TRACKERS }, (torrent) => {
+          registerSite(torrent.infoHash, siteMeta(all, root));
+          resolve({
+            infoHash: torrent.infoHash,
+            magnet: torrent.magnetURI,
+            url: shareUrl(torrent.infoHash),
+            files: all.map((f) => f.fullPath),
+            announce: [...torrent.announce],
+          });
+        }),
+      );
     } catch (e) {
       reject(e);
     }

@@ -6,7 +6,7 @@
 // cache, reproducing the original torrent so the infohash matches — verified below; a mismatch
 // means it would be seeding a different torrent, so we log it and stop rather than pollute.
 import WebTorrent from "/vendor/webtorrent.v2.min.js";
-import { currentInfoHash, siteCacheName, TRACKERS } from "/common.js";
+import { currentInfoHash, siteCacheName, trackersFor } from "/common.js";
 import { track } from "/telemetry.js";
 
 const LOG = "[wt-reseed]";
@@ -42,7 +42,7 @@ async function reseed() {
 
   const client = new WebTorrent();
   client.on("error", (e) => console.warn(LOG, "client error:", e));
-  client.seed(files, { name: manifest.name || undefined, announce: TRACKERS }, (torrent) => {
+  client.seed(files, { name: manifest.name || undefined, announce: trackersFor(hash) }, (torrent) => {
     const match = torrent.infoHash.toLowerCase() === hash;
     if (match) {
       console.log(LOG, "reseeding", torrent.infoHash, "(infohash matches — feeding the swarm)");
