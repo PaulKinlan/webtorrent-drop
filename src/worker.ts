@@ -1,4 +1,4 @@
-import { escapeHtml, hasPathTraversal, infoHashFromHost, infoHashFromPath } from "./infohash";
+import { escapeHtml, infoHashFromHost, infoHashFromPath, safeStaticPath } from "./infohash";
 import { handleTelemetry, isBlocked, isRegistered } from "./telemetry";
 
 // webtorrent-drop — an ephemeral, peer-to-peer static site host on Cloudflare Workers.
@@ -133,6 +133,16 @@ function notHostedResponse(hash: string, url: URL, hostHash: string | null): Res
   });
 }
 
+function notFound(): Response {
+  return new Response("Not found", {
+    status: 404,
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
 async function serveAsset(
   assets: Fetcher,
   request: Request,
@@ -146,13 +156,11 @@ async function serveAsset(
   });
   const res = await assets.fetch(assetRequest);
   if (res.status === 404) {
-    return new Response("Not found", {
-      status: 404,
-      headers: { "content-type": "text/plain; charset=utf-8" },
-    });
+    return notFound();
   }
   const headers = new Headers(res.headers);
   headers.set("cache-control", "no-cache");
+  headers.set("x-content-type-options", "nosniff");
   for (const [k, v] of Object.entries(extraHeaders)) {
     headers.set(k, v);
   }
@@ -232,19 +240,20 @@ async function handleRequest(request: Request, env: Env, ctx: ExecutionContext):
   }
 
   // App assets and vendored WebTorrent bundles, always served from the origin.
-  if (path.startsWith("/vendor/") || STATIC_ASSETS.has(path)) {
-    if (hasPathTraversal(path)) {
-      return new Response("Not found", { status: 404 });
-    }
+  if (STATIC_ASSETS.has(path)) {
     return serveAsset(env.ASSETS, request, path, { "x-content-type-options": "nosniff" });
+  }
+  if (path.startsWith("/vendor/")) {
+    const safe = safeStaticPath(path, "/vendor/");
+    if (!safe) return notFound();
+    return serveAsset(env.ASSETS, request, safe, { "x-content-type-options": "nosniff" });
   }
 
   // Example site sources (templates for the gallery + IDE).
   if (path.startsWith("/examples/")) {
-    if (hasPathTraversal(path)) {
-      return new Response("Not found", { status: 404 });
-    }
-    const target = path.endsWith("/") ? `${path}index.html` : path;
+    const safe = safeStaticPath(path, "/examples/", { allowTrailingSlash: true });
+    if (!safe) return notFound();
+    const target = safe.endsWith("/") ? `${safe}index.html` : safe;
     return serveAsset(env.ASSETS, request, target, { "x-content-type-options": "nosniff" });
   }
 
@@ -263,10 +272,7 @@ async function handleRequest(request: Request, env: Env, ctx: ExecutionContext):
     return serveAsset(env.ASSETS, request, "/index.html", INDEX_HTML_HEADERS);
   }
 
-  return new Response("Not found", {
-    status: 404,
-    headers: { "content-type": "text/plain; charset=utf-8" },
-  });
+  return notFound();
 }
 
 export default {

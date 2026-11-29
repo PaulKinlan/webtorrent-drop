@@ -1,4 +1,12 @@
 import { describe, expect, it } from "vitest";
+import {
+  escapeHtml,
+  hasPathTraversal,
+  infoHashFromHost,
+  infoHashFromPath,
+  isInfoHash,
+  safeStaticPath,
+} from "../src/infohash";
 import { sha256Hex, truncateIp, validateSite } from "../src/telemetry";
 import worker from "../src/worker";
 import { createTestEnv } from "./helpers/test-env";
@@ -93,7 +101,7 @@ describe("webtorrent-drop Worker", () => {
     expect(res.headers.get("content-type")).toContain("javascript");
   });
 
-  it("redirects /favicon.ico to /favicon.svg with 301 and guards /examples traversal", async () => {
+  it("redirects /favicon.ico to /favicon.svg with 301 and guards /vendor & /examples traversal", async () => {
     const { env, ctx } = createTestEnv();
     const fav = await worker.fetch(
       new Request("https://webtorrent-drop.kinlan-test.workers.dev/favicon.ico"),
@@ -111,13 +119,47 @@ describe("webtorrent-drop Worker", () => {
       ctx,
     );
     expect(ex.status).toBe(200);
+    expect(ex.headers.get("x-content-type-options")).toBe("nosniff");
 
-    const traversal = await worker.fetch(
-      new Request("https://webtorrent-drop.kinlan-test.workers.dev/examples/%2e%2e/worker.ts"),
+    const exDir = await worker.fetch(
+      new Request("https://webtorrent-drop.kinlan-test.workers.dev/examples/hello/"),
       env,
       ctx,
     );
-    expect(traversal.status).toBe(404);
+    expect(exDir.status).toBe(200);
+    expect(exDir.headers.get("x-content-type-options")).toBe("nosniff");
+
+    const vendor = await worker.fetch(
+      new Request("https://webtorrent-drop.kinlan-test.workers.dev/vendor/webtorrent.v2.min.js"),
+      env,
+      ctx,
+    );
+    expect(vendor.status).toBe(200);
+    expect(vendor.headers.get("x-content-type-options")).toBe("nosniff");
+
+    const badPaths = [
+      "/examples/%2e%2e/worker.ts",
+      "/examples/%252e%252e/manifest.json",
+      "/examples/a%00b",
+      "/examples/a%5cb",
+      "/examples/%ZZ",
+      "/examples/",
+      "/vendor/%2e%2e/%2e%2e/src/worker.ts",
+      "/vendor/%252e%252e/webtorrent.v2.min.js",
+      "/vendor/a%00b",
+      "/vendor/a%5cb",
+      "/vendor/%ZZ",
+      "/vendor/",
+    ];
+    for (const badPath of badPaths) {
+      const res = await worker.fetch(
+        new Request(`https://webtorrent-drop.kinlan-test.workers.dev${badPath}`),
+        env,
+        ctx,
+      );
+      expect(res.status, `expected 404 for ${badPath}`).toBe(404);
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    }
   });
 
   it("gates host-mode infohash requests: 404 unregistered -> 200 registered -> 451 blocked", async () => {
@@ -163,19 +205,30 @@ describe("webtorrent-drop Worker", () => {
     expect(await blocked.text()).toContain("This site has been taken down");
   });
 
-  it("gates path-mode infohash requests (hex & base32): 404 -> 200 -> 451", async () => {
+  it("gates path-mode infohash requests (hex & base32, case-insensitive): 404 -> 200 -> 451", async () => {
     const { env, ctx } = createTestEnv();
     const pathUrl = `https://webtorrent-drop.kinlan-test.workers.dev/${BASE32_HASH}/sub/page.html`;
+    const upperHexUrl = `https://webtorrent-drop.kinlan-test.workers.dev/${HEX_HASH.toUpperCase()}`;
 
     const unreg = await worker.fetch(new Request(pathUrl), env, ctx);
     expect(unreg.status).toBe(404);
+    expect(unreg.headers.get("x-content-type-options")).toBe("nosniff");
+
+    const unregUpper = await worker.fetch(new Request(upperHexUrl), env, ctx);
+    expect(unregUpper.status).toBe(404);
 
     const reg = await registerTestSite(env, ctx, BASE32_HASH);
     expect(reg.status).toBe(204);
+    expect((await registerTestSite(env, ctx, HEX_HASH)).status).toBe(204);
 
     const ok = await worker.fetch(new Request(pathUrl), env, ctx);
     expect(ok.status).toBe(200);
+    expect(ok.headers.get("x-content-type-options")).toBe("nosniff");
     expect(await ok.text()).toContain("overlay__box");
+
+    const okUpper = await worker.fetch(new Request(upperHexUrl), env, ctx);
+    expect(okUpper.status).toBe(200);
+    expect(await okUpper.text()).toContain("viewer.js");
 
     // Block and verify 451
     await worker.fetch(
@@ -399,9 +452,60 @@ describe("webtorrent-drop Worker", () => {
     );
     expect(adminHtmlRes.status).toBe(200);
     expect(await adminHtmlRes.text()).toContain("unhosted.dev telemetry");
+
+    // Non-numeric and fractional pagination query parameters degrade gracefully without NaN
+    const badPageRes = await worker.fetch(
+      new Request("https://webtorrent-drop.kinlan-test.workers.dev/_admin?limit=abc&page=xyz&format=json", {
+        headers: { "x-admin-token": "test-admin-secret-token" },
+      }),
+      env,
+      ctx,
+    );
+    expect(badPageRes.status).toBe(200);
+    const badPageJson = (await badPageRes.json()) as { count: number; page: number; limit: number };
+    expect(badPageJson.limit).toBe(100);
+    expect(badPageJson.page).toBe(1);
+    expect(typeof badPageJson.count).toBe("number");
+
+    const fracPageRes = await worker.fetch(
+      new Request("https://webtorrent-drop.kinlan-test.workers.dev/_admin?limit=15.9&page=2.8&format=json", {
+        headers: { "x-admin-token": "test-admin-secret-token" },
+      }),
+      env,
+      ctx,
+    );
+    expect(fracPageRes.status).toBe(200);
+    const fracPageJson = (await fracPageRes.json()) as { page: number; limit: number };
+    expect(fracPageJson.limit).toBe(15);
+    expect(fracPageJson.page).toBe(2);
   });
 
-  it("checks helper utilities (truncateIp and validateSite)", () => {
+  it("checks helper utilities (infohash, path guards, escaping, truncateIp, validateSite)", () => {
+    expect(isInfoHash(HEX_HASH)).toBe(true);
+    expect(isInfoHash(BASE32_HASH)).toBe(true);
+    expect(isInfoHash("not-a-hash")).toBe(false);
+    expect(infoHashFromHost(`${HEX_HASH.toUpperCase()}.unhosted.dev:443`)).toBe(HEX_HASH);
+    expect(infoHashFromHost("unhosted.dev")).toBeNull();
+    expect(infoHashFromPath(`/${BASE32_HASH.toUpperCase()}/docs`)).toBe(BASE32_HASH);
+    expect(infoHashFromPath("/vendor/webtorrent.v2.min.js")).toBeNull();
+
+    expect(escapeHtml(`<a title="'&">`)).toBe("&lt;a title=&quot;&#39;&amp;&quot;&gt;");
+
+    expect(hasPathTraversal("/examples/manifest.json")).toBe(false);
+    expect(hasPathTraversal("/")).toBe(false);
+    expect(hasPathTraversal("/examples/%2e%2e/worker.ts")).toBe(true);
+    expect(hasPathTraversal("/examples/a%00b")).toBe(true);
+    expect(hasPathTraversal("/examples/%ZZ")).toBe(true);
+    expect(safeStaticPath("/vendor/webtorrent.v2.min.js", "/vendor/")).toBe(
+      "/vendor/webtorrent.v2.min.js",
+    );
+    expect(safeStaticPath("/examples/hello/", "/examples/", { allowTrailingSlash: true })).toBe(
+      "/examples/hello/",
+    );
+    expect(safeStaticPath("/vendor/%2e%2e/worker.ts", "/vendor/")).toBeNull();
+    expect(safeStaticPath("/vendor/./webtorrent.v2.min.js", "/vendor/")).toBeNull();
+    expect(safeStaticPath("/examples/./manifest.json", "/examples/")).toBeNull();
+
     expect(truncateIp("192.168.12.34")).toBe("192.168.0.0/16");
     expect(truncateIp("::ffff:10.20.30.40")).toBe("10.20.0.0/16");
     expect(truncateIp("2a00:1450:4009:81f::200e")).toBe("2a00:1450:4009::/48");
