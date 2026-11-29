@@ -18,7 +18,7 @@ import {
   mimeFor,
   relPath,
   siteCacheName,
-  TRACKERS,
+  trackersFor,
 } from "/common.js";
 import { track } from "/telemetry.js";
 
@@ -120,7 +120,8 @@ async function main() {
     }
   }, 12000);
 
-  const torrent = client.add(hash, { announce: TRACKERS });
+  // Our own /_tracker/<infohash> first, public trackers as fallback.
+  const torrent = client.add(hash, { announce: trackersFor(hash) });
 
   torrent.on("wire", () => {
     statsEl.textContent = `${torrent.numPeers} peer${torrent.numPeers === 1 ? "" : "s"}`;

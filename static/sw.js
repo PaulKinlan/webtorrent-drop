@@ -44,6 +44,11 @@ const MANIFEST = "/__wtd/manifest";
 // itself, not its ability to reach out (which connect-src governs). WebRTC is not covered by
 // connect-src and stays available because reseed.js needs it — a small residual risk noted in
 // the security analysis. frame-ancestors 'self' stops the hosted page being framed elsewhere.
+//
+// Our own tracker lives on the site's own origin (wss://<host>/_tracker/<infohash>, tried first
+// by reseed.js). CSP3 browsers already match ws(s) to the same host under 'self', but older
+// engines do not, so the origin's wss:// (ws:// on plain-http localhost dev) is listed explicitly.
+const OWN_TRACKER_ORIGIN = `${self.location.protocol === "https:" ? "wss:" : "ws:"}//${self.location.host}`;
 const SERVED_CSP = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
@@ -51,7 +56,7 @@ const SERVED_CSP = [
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "media-src 'self' blob:",
-  "connect-src 'self' wss://tracker.openwebtorrent.com wss://tracker.webtorrent.dev wss://tracker.btorrent.xyz",
+  `connect-src 'self' ${OWN_TRACKER_ORIGIN} wss://tracker.openwebtorrent.com wss://tracker.webtorrent.dev wss://tracker.btorrent.xyz`,
   "frame-src 'self'",
   "worker-src 'self' blob:",
   "object-src 'none'",

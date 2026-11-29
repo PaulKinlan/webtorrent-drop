@@ -2,17 +2,75 @@
 
 export const LOG = "[wt-drop]";
 
-// Public WebRTC signalling trackers. Browser peers cannot find each other without a
-// wss tracker: WebRTC needs an out-of-band channel to swap SDP offers before any data
-// flows. These are community-run and periodically flaky; self-hosting one is the single
-// biggest reliability win available (see the idea file).
-// These are the three wss trackers WebTorrent itself ships as defaults, so they are the
-// most likely to actually be up. They are still community-run and periodically flaky.
+// Public WebRTC signalling trackers, used as FALLBACK. Browser peers cannot find each other
+// without a wss tracker: WebRTC needs an out-of-band channel to swap SDP offers before any data
+// flows. Our own tracker (a Durable Object at /_tracker/<infohash>, see ownTrackerUrl below) is
+// always tried first; these are the three wss trackers WebTorrent itself ships as defaults, so
+// they are the most likely of the community-run ones to be up, but they are periodically flaky.
 export const TRACKERS = [
   "wss://tracker.openwebtorrent.com",
   "wss://tracker.webtorrent.dev",
   "wss://tracker.btorrent.xyz",
 ];
+
+/** Path of our own built-in tracker (a Durable Object per swarm, see src/tracker.ts). */
+export const TRACKER_PATH = "/_tracker";
+
+/**
+ * Our own WebSocket tracker for a swarm, on the page's own origin:
+ * `wss://<host>/_tracker/<infohash>` (`ws:` on plain-http localhost dev). Same-origin keeps
+ * hosted pages inside their strict `connect-src` and needs no extra CSP allowance. Every
+ * origin routes the same infohash to the same Durable Object room, so apex seeders and
+ * subdomain visitors meet. Returns null for an invalid hash.
+ * @param {string} infoHash
+ * @param {{ protocol: string, host: string } | undefined} [loc]
+ * @returns {string | null}
+ */
+export function ownTrackerUrl(infoHash, loc = globalThis.location) {
+  if (!loc || typeof infoHash !== "string" || !isInfoHash(infoHash)) return null;
+  const proto = loc.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${loc.host}${TRACKER_PATH}/${infoHash.toLowerCase()}`;
+}
+
+/**
+ * Announce list for a swarm: our own tracker FIRST, then the public trackers as fallback.
+ * @param {string} infoHash
+ * @param {{ protocol: string, host: string } | undefined} [loc]
+ * @returns {string[]}
+ */
+export function trackersFor(infoHash, loc = globalThis.location) {
+  const own = ownTrackerUrl(infoHash, loc);
+  return own ? [own, ...TRACKERS.filter((t) => t !== own)] : [...TRACKERS];
+}
+
+/**
+ * For seeds, the infohash (and so our tracker URL) is only known once WebTorrent has hashed
+ * the files. WebTorrent v2 emits "infoHash" after building `torrent.announce` but before it
+ * starts discovery, so prepending our tracker there makes it the first tracker announced to.
+ * Pass the torrent returned by `client.seed()` / `client.add()`. Returns the torrent.
+ * @template T
+ * @param {T} torrent
+ * @param {{ protocol: string, host: string } | undefined} [loc]
+ * @returns {T}
+ */
+export function addOwnTracker(torrent, loc = globalThis.location) {
+  if (!torrent) return torrent;
+  /** @type {any} */
+  const t = torrent;
+  /** @param {string} hash */
+  const add = (hash) => {
+    const own = ownTrackerUrl(hash, loc);
+    if (!own || !Array.isArray(t.announce) || t.announce.includes(own)) return;
+    t.announce.unshift(own);
+  };
+  if (t.infoHash) {
+    // Already parsed: only useful if discovery has not started yet.
+    if (t.discovery == null) add(t.infoHash);
+  } else if (typeof t.once === "function") {
+    t.once("infoHash", add);
+  }
+  return torrent;
+}
 
 /** The Cache API name that holds a site's files, keyed by infohash. */
 export function siteCacheName(hash) {

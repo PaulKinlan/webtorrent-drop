@@ -24,6 +24,12 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Built-in WebTorrent WebSocket tracker (/_tracker/<infohash>): one hibernating
+  // Durable Object per swarm, named by the swarm's hex info hash.
+  "durable_objects": {
+    "bindings": [{ "name": "TRACKER", "class_name": "WebTorrentTracker" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WebTorrentTracker"] }],
   "observability": {
     "enabled": true,
     "logs": {

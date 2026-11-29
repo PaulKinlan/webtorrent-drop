@@ -1,5 +1,9 @@
 import { escapeHtml, infoHashFromHost, infoHashFromPath, safeStaticPath } from "./infohash";
 import { handleTelemetry, isBlocked, isRegistered } from "./telemetry";
+import { TRACKER_ROOM_HEADER } from "./tracker";
+import { normalizeInfoHash } from "./tracker-protocol";
+
+export { WebTorrentTracker } from "./tracker";
 
 // webtorrent-drop — an ephemeral, peer-to-peer static site host on Cloudflare Workers.
 //
@@ -35,6 +39,9 @@ const STATIC_ASSETS = new Set([
   "/common.js",
   "/telemetry.js",
   "/ide.js",
+  "/hud.js",
+  "/qr.js",
+  "/wakelock.js",
   "/favicon.svg",
 ]);
 
@@ -187,11 +194,81 @@ async function gateInfoHash(
   return serveAsset(env.ASSETS, request, "/viewer.html", VIEWER_HTML_HEADERS);
 }
 
+/** Strip a leading `<infohash>.` label so apex and per-site origins share one site identity. */
+function apexHostname(hostname: string): string {
+  const parts = hostname.toLowerCase().split(".");
+  if (parts.length > 1 && infoHashFromHost(parts[0])) parts.shift();
+  return parts.join(".");
+}
+
+/**
+ * Browsers always send Origin on a WebSocket handshake. Only our own pages (the apex drop page
+ * and `<infohash>.` site origins) may use the tracker, so third-party sites cannot freeload on
+ * it. Non-browser clients send no Origin; they could forge one anyway, so we let them through.
+ */
+function trackerOriginAllowed(request: Request, url: URL): boolean {
+  const origin = request.headers.get("origin");
+  if (!origin) return true;
+  let originHost: string;
+  try {
+    originHost = new URL(origin).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  const apex = apexHostname(url.hostname);
+  return originHost === apex || originHost.endsWith(`.${apex}`);
+}
+
+function trackerError(status: number, error: string, extra: Record<string, string> = {}): Response {
+  return Response.json({ error }, { status, headers: { "cache-control": "no-store", ...extra } });
+}
+
+/**
+ * `GET /_tracker/<infohash>` (or `/_tracker` on an `<infohash>.` origin) with
+ * `Upgrade: websocket` → the WebTorrent tracker Durable Object for that swarm.
+ */
+async function handleTracker(
+  request: Request,
+  env: Env,
+  url: URL,
+  hostHash: string | null,
+): Promise<Response> {
+  const rest = url.pathname.slice("/_tracker".length).replace(/^\/+|\/+$/g, "");
+  if (rest.includes("/")) return trackerError(404, "Not found");
+  const rawHash = rest || hostHash;
+  if (!rawHash) {
+    return trackerError(400, "Tracker room required: connect to /_tracker/<infohash>");
+  }
+  const room = normalizeInfoHash(rawHash);
+  if (!room) return trackerError(400, "Invalid infohash");
+
+  if (request.method !== "GET" || request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+    return trackerError(426, "This is a WebTorrent WebSocket tracker; connect with wss://", {
+      upgrade: "websocket",
+    });
+  }
+  if (!trackerOriginAllowed(request, url)) return trackerError(403, "Origin not allowed");
+
+  // Taken-down sites lose signalling too, not just their bootstrap page.
+  if ((await isBlocked(env.DB, room)) || (rawHash !== room && (await isBlocked(env.DB, rawHash)))) {
+    return trackerError(451, "This site has been taken down");
+  }
+
+  const headers = new Headers(request.headers);
+  headers.set(TRACKER_ROOM_HEADER, room);
+  const stub = env.TRACKER.getByName(room);
+  return stub.fetch(new Request(url.toString(), { method: "GET", headers }));
+}
+
 async function handleRequest(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
   const host = request.headers.get("host") ?? url.hostname;
   const hostHash = infoHashFromHost(host);
+
+  if (path === "/_tracker" || path.startsWith("/_tracker/")) {
+    return handleTracker(request, env, url, hostHash);
+  }
 
   if (path === "/api/health" && (request.method === "GET" || request.method === "HEAD")) {
     try {
