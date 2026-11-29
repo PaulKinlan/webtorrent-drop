@@ -52,8 +52,20 @@ const MIME = {
 };
 
 export function mimeFor(path) {
-  const ext = path.split(".").pop().toLowerCase();
+  const base = String(path).split("/").pop() ?? "";
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0) return "application/octet-stream";
+  const ext = base.slice(dot + 1).toLowerCase();
   return MIME[ext] ?? "application/octet-stream";
+}
+
+export function escapeHtml(s) {
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 /**
@@ -81,17 +93,17 @@ export function generateIndexHtml(files, root) {
     .map((f) => {
       const rel = relPath(f.fullPath || f.path || f.name, root);
       const href = rel.split("/").map(encodeURIComponent).join("/");
-      const safe = rel.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const safe = escapeHtml(rel);
       return `      <li><a href="${href}">${safe}</a><span>${
         formatBytes(f.size ?? f.length)
       }</span></li>`;
     })
     .join("\n");
-  const title = root || "Dropped files";
+  const safeTitle = escapeHtml(root || "Dropped files");
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title.replace(/</g, "&lt;")}</title>
+<title>${safeTitle}</title>
 <style>
   body{font:16px/1.5 system-ui,sans-serif;max-width:44rem;margin:0 auto;padding:2.5rem 1.25rem;
     background:#0f1115;color:#e6e9ef}
@@ -103,7 +115,7 @@ export function generateIndexHtml(files, root) {
   a{color:#6ea8fe;text-decoration:none;word-break:break-all} a:hover{text-decoration:underline}
   span{color:#9aa4b2;font-variant-numeric:tabular-nums;flex:none}
 </style></head><body>
-  <h1>${title.replace(/</g, "&lt;")}</h1>
+  <h1>${safeTitle}</h1>
   <p class="note">No <code>index.html</code> was in this folder, so this listing was generated
   automatically. ${files.length} file${files.length === 1 ? "" : "s"}.</p>
   <ul>

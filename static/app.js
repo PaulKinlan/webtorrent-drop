@@ -122,25 +122,43 @@ function announce(msg) {
   });
 }
 
-async function copyWithFeedback(text, btn, defaultLabel, announceMsg) {
+async function copyWithFeedback(text, btn, defaultLabel, announceMsg, fallbackInputEl = null) {
   if (!text) return;
+  let copied = false;
   try {
     await navigator.clipboard.writeText(text);
-    const label = btn.querySelector("span");
-    if (label) label.textContent = "Copied!";
-    btn.classList.add("is-copied");
-    announce(announceMsg);
-    setTimeout(() => {
-      if (label) label.textContent = defaultLabel;
-      btn.classList.remove("is-copied");
-    }, 1600);
+    copied = true;
   } catch (err) {
-    console.warn(LOG, "clipboard write failed:", err);
+    if (fallbackInputEl) {
+      fallbackInputEl.focus();
+      fallbackInputEl.select();
+      try {
+        copied = Boolean(document.execCommand?.("copy"));
+      } catch {
+        copied = false;
+      }
+    }
+    if (!copied) {
+      console.warn(LOG, "clipboard write failed:", err);
+      if (fallbackInputEl) {
+        announce("Selected text; press Ctrl+C or Cmd+C to copy.");
+      }
+      return;
+    }
   }
+  const label = btn.querySelector("span");
+  if (label) label.textContent = "Copied!";
+  btn.classList.add("is-copied");
+  announce(announceMsg);
+  setTimeout(() => {
+    if (label) label.textContent = defaultLabel;
+    btn.classList.remove("is-copied");
+  }, 1600);
 }
 
 // The most recent successful seed, so the persist toggle knows what to save.
 let lastSeed = null;
+let statsTimer = null;
 
 // ── Persist across reloads ─────────────────────────────────────────────────────────────
 // "Keep alive" copies the seeded files into the Cache API (chosen over OPFS/IndexedDB: it
@@ -531,7 +549,8 @@ function seed(files) {
       }
       tick();
     });
-    setInterval(tick, 2000);
+    clearInterval(statsTimer);
+    statsTimer = setInterval(tick, 2000);
   });
 }
 
@@ -593,12 +612,18 @@ for (const input of [dirEl, filesInputEl]) {
 }
 
 copyEl.addEventListener("click", () => {
-  copyWithFeedback(urlEl.value, copyEl, "Copy", "Copied share URL to clipboard.");
+  copyWithFeedback(urlEl.value, copyEl, "Copy", "Copied share URL to clipboard.", urlEl);
 });
 
 if (copyAltEl && altUrlEl) {
   copyAltEl.addEventListener("click", () => {
-    copyWithFeedback(altUrlEl.value, copyAltEl, "Copy", "Copied alternate URL to clipboard.");
+    copyWithFeedback(
+      altUrlEl.value,
+      copyAltEl,
+      "Copy",
+      "Copied alternate URL to clipboard.",
+      altUrlEl,
+    );
   });
 }
 

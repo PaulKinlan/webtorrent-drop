@@ -603,8 +603,12 @@ async function admin(
   const now = Date.now();
   ctx?.waitUntil(pruneExpired(env.DB, now));
 
-  const limit = Math.min(Math.max(Number(url.searchParams.get("limit") ?? "100") || 100, 10), 500);
-  const page = Math.max(Number(url.searchParams.get("page") ?? "1") || 1, 1);
+  const limitParam = url.searchParams.get("limit");
+  const rawLimit = limitParam ? Number(limitParam) : 100;
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 10), 500) : 100;
+  const pageParam = url.searchParams.get("page");
+  const rawPage = pageParam ? Number(pageParam) : 1;
+  const page = Number.isFinite(rawPage) ? Math.max(Math.trunc(rawPage), 1) : 1;
   const offset = (page - 1) * limit;
 
   const rawKind = url.searchParams.get("kind");

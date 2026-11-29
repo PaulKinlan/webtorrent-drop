@@ -378,13 +378,15 @@ document.getElementById("ideHost").addEventListener("click", hostFromIde);
 document.getElementById("ideRefresh").addEventListener("click", refreshPreview);
 
 codeEl.addEventListener("input", () => {
-  files[active].content = codeEl.value;
+  const f = files[active];
+  if (!f || f.binary) return;
+  f.content = codeEl.value;
   schedulePreview();
 });
 
 // Tab inserts two spaces instead of moving focus.
 codeEl.addEventListener("keydown", (e) => {
-  if (e.key !== "Tab") return;
+  if (e.key !== "Tab" || codeEl.readOnly) return;
   e.preventDefault();
   const s = codeEl.selectionStart, en = codeEl.selectionEnd;
   codeEl.value = codeEl.value.slice(0, s) + "  " + codeEl.value.slice(en);
