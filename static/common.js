@@ -132,24 +132,44 @@ export function currentInfoHash() {
   return null;
 }
 
+function isWildcardHost(host) {
+  if (!host) return false;
+  if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") return false;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.startsWith("[")) return false;
+  if (host.endsWith(".workers.dev") || host.endsWith(".pages.dev")) {
+    return false;
+  }
+  return host.includes(".");
+}
+
 /**
- * Build the shareable URL for a hash. Uses a wildcard subdomain when one is available,
- * otherwise falls back to a path. We can only use the subdomain form when the current
- * host is a registrable domain we control a wildcard on — on *.deno.net and localhost
- * that is not true, so we fall back to the path form.
+ * Build shareable URLs for an infohash (primary, path-mode, and wildcard-subdomain-mode).
+ * Subdomain mode is primary only when the host supports arbitrary wildcard subdomains.
+ */
+export function shareUrls(infoHash) {
+  const hash = infoHash.toLowerCase();
+  const host = location.hostname;
+  const port = location.port ? `:${location.port}` : "";
+  const wildcardCapable = isWildcardHost(host);
+  const parts = host.split(".");
+  if (isInfoHash(parts[0])) parts.shift();
+  const apexHost = parts.join(".");
+  const pathUrl = `${location.protocol}//${apexHost}${port}/${hash}`;
+  const subdomainUrl = `${location.protocol}//${hash}.${apexHost}${port}/`;
+  return {
+    primary: wildcardCapable ? subdomainUrl : pathUrl,
+    pathUrl,
+    subdomainUrl,
+    wildcardCapable,
+  };
+}
+
+/**
+ * Build the primary shareable URL for a hash. Uses a wildcard subdomain when one is available,
+ * otherwise falls back to a path.
  */
 export function shareUrl(infoHash) {
-  const host = location.hostname;
-  const isLocal = host === "localhost" || host === "127.0.0.1";
-  // *.deno.net gives each app one fixed subdomain, so we cannot mint <hash>.<app>.deno.net.
-  const wildcardCapable = !isLocal && !host.endsWith(".deno.net");
-  if (wildcardCapable) {
-    // Strip any existing hash label so re-sharing from a viewer page still works.
-    const parts = host.split(".");
-    if (isInfoHash(parts[0])) parts.shift();
-    return `${location.protocol}//${infoHash}.${parts.join(".")}/`;
-  }
-  return `${location.origin}/${infoHash}`;
+  return shareUrls(infoHash).primary;
 }
 
 /** Register the WebTorrent service worker at root scope and wait for it to be ready. */

@@ -11,7 +11,9 @@
 import WebTorrent from "/vendor/webtorrent.v2.min.js";
 import {
   commonRoot,
+  currentInfoHash,
   generateIndexHtml,
+  isInfoHash,
   mimeFor,
   relPath,
   siteCacheName,
@@ -24,10 +26,25 @@ const stateEl = document.getElementById("state");
 const statsEl = document.getElementById("stats");
 const hintEl = document.getElementById("hint");
 const barEl = document.getElementById("bar");
+const progressEl = barEl?.parentElement;
 const errorEl = document.getElementById("error");
+const hashEl = document.getElementById("viewerHash");
+const homeLinkEl = document.getElementById("homeLink");
 
-const hash = location.hostname.split(".")[0].toLowerCase();
+const hash = currentInfoHash();
 const t0 = performance.now();
+
+if (hashEl) hashEl.textContent = hash || "unknown";
+if (homeLinkEl) {
+  const parts = location.hostname.split(".");
+  if (isInfoHash(parts[0])) {
+    parts.shift();
+    const port = location.port ? `:${location.port}` : "";
+    homeLinkEl.href = `${location.protocol}//${parts.join(".")}${port}/`;
+  } else {
+    homeLinkEl.href = "/";
+  }
+}
 
 function fail(msg) {
   console.error(LOG, "error:", msg);
@@ -53,8 +70,16 @@ function untilControlled(ms) {
 }
 
 async function main() {
+  if (!hash) throw new Error("No valid infohash in URL.");
   if (!("serviceWorker" in navigator)) throw new Error("No service worker support.");
   if (!isSecureContext) throw new Error("Needs a secure context (https).");
+
+  // In path mode (/hash without trailing slash), normalize to /hash/ so relative assets inside
+  // the cached site resolve under /hash/... rather than the drop page root.
+  const hostLabel = location.hostname.split(".")[0];
+  if (!isInfoHash(hostLabel) && location.pathname === `/${hash}`) {
+    history.replaceState(null, "", `/${hash}/${location.search}${location.hash}`);
+  }
 
   // Loop guard. The shell reloads once the site is cached so the SW can serve it. If the SW
   // ISN'T serving it (stale worker, or not yet controlling this page), the shell would load
@@ -107,11 +132,13 @@ async function main() {
       bytes: torrent.length,
       waitMs: Math.round(performance.now() - t0),
     });
+    document.title = `${torrent.name || hash.slice(0, 8)} · unhosted.dev`;
     stateEl.textContent = `Downloading ${torrent.name}…`;
   });
   torrent.on("download", () => {
     const pct = Math.round(torrent.progress * 100);
     barEl.style.width = `${pct}%`;
+    if (progressEl) progressEl.setAttribute("aria-valuenow", String(pct));
     statsEl.textContent = `${pct}% · ${fmt(torrent.downloaded)} of ${fmt(torrent.length)} · ` +
       `${torrent.numPeers} peer${torrent.numPeers === 1 ? "" : "s"}`;
   });
@@ -121,6 +148,7 @@ async function main() {
     console.log(LOG, "download complete — caching", torrent.files.length, "files");
     stateEl.textContent = "Saving…";
     barEl.style.width = "100%";
+    if (progressEl) progressEl.setAttribute("aria-valuenow", "100");
     try {
       await cacheAll(cache, torrent);
     } catch (e) {

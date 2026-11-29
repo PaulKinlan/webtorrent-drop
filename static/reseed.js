@@ -6,14 +6,14 @@
 // cache, reproducing the original torrent so the infohash matches — verified below; a mismatch
 // means it would be seeding a different torrent, so we log it and stop rather than pollute.
 import WebTorrent from "/vendor/webtorrent.v2.min.js";
-import { siteCacheName, TRACKERS } from "/common.js";
+import { currentInfoHash, siteCacheName, TRACKERS } from "/common.js";
 import { track } from "/telemetry.js";
 
 const LOG = "[wt-reseed]";
-const hash = location.hostname.split(".")[0].toLowerCase();
+const hash = currentInfoHash();
 
 // One reseeder per document; guard against double-injection.
-if (!globalThis.__wtdReseeding) {
+if (hash && !globalThis.__wtdReseeding) {
   globalThis.__wtdReseeding = true;
   reseed().catch((e) => console.warn(LOG, "reseed failed:", e));
 }

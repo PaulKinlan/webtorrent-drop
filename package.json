@@ -1,0 +1,22 @@
+{
+  "name": "webtorrent-drop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "CI=true wrangler deploy",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "cf-typegen": "wrangler types",
+    "db:migrate:local": "wrangler d1 migrations apply webtorrent-drop-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply webtorrent-drop-db --remote"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250702.0",
+    "@types/node": "^25.9.9",
+    "typescript": "~5.8.3",
+    "vitest": "^3.2.4",
+    "wrangler": "^4.23.0"
+  }
+}

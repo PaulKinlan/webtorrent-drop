@@ -21,6 +21,14 @@ const dropzoneEl = document.getElementById("ideDropzone");
 let files = [];
 let active = 0;
 let previewTimer = 0;
+let lastFocused = null;
+
+function setBackgroundInert(isInert) {
+  for (const sel of ["header.site-header", "main", "footer.byline"]) {
+    const el = document.querySelector(sel);
+    if (el) el.inert = isInert;
+  }
+}
 
 // ---- Gallery --------------------------------------------------------------------------------
 
@@ -123,9 +131,11 @@ const STARTER = [{
 }];
 
 function openIde(initial, title) {
+  lastFocused = document.activeElement;
   files = initial.map((f) => ({ ...f }));
   active = 0;
   titleEl.textContent = title || "New project";
+  setBackgroundInert(true);
   ide.hidden = false;
   document.body.style.overflow = "hidden";
   renderFileList();
@@ -136,7 +146,12 @@ function openIde(initial, title) {
 
 function closeIde() {
   ide.hidden = true;
+  setBackgroundInert(false);
   document.body.style.overflow = "";
+  if (lastFocused && typeof lastFocused.focus === "function") {
+    lastFocused.focus();
+  }
+  lastFocused = null;
 }
 
 function renderFileList() {

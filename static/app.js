@@ -11,6 +11,7 @@ import {
   randomKey,
   sha256Hex,
   shareUrl,
+  shareUrls,
   TRACKERS,
 } from "/common.js";
 import { track } from "/telemetry.js";
@@ -104,6 +105,39 @@ const persistEl = document.getElementById("persist");
 const shareBtnEl = document.getElementById("shareBtn");
 const restoredEl = document.getElementById("restored");
 const restoredListEl = document.getElementById("restoredList");
+const liveAnnounceEl = document.getElementById("liveAnnounce");
+const altShareRowEl = document.getElementById("altShareRow");
+const altShareLabelEl = document.getElementById("altShareLabel");
+const altUrlEl = document.getElementById("altUrl");
+const copyAltEl = document.getElementById("copyAlt");
+const shareHashEl = document.getElementById("shareHash");
+const copyHashEl = document.getElementById("copyHash");
+const shareModeNoteEl = document.getElementById("shareModeNote");
+
+function announce(msg) {
+  if (!liveAnnounceEl || !msg) return;
+  liveAnnounceEl.textContent = "";
+  requestAnimationFrame(() => {
+    liveAnnounceEl.textContent = msg;
+  });
+}
+
+async function copyWithFeedback(text, btn, defaultLabel, announceMsg) {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    const label = btn.querySelector("span");
+    if (label) label.textContent = "Copied!";
+    btn.classList.add("is-copied");
+    announce(announceMsg);
+    setTimeout(() => {
+      if (label) label.textContent = defaultLabel;
+      btn.classList.remove("is-copied");
+    }, 1600);
+  } catch (err) {
+    console.warn(LOG, "clipboard write failed:", err);
+  }
+}
 
 // The most recent successful seed, so the persist toggle knows what to save.
 let lastSeed = null;
@@ -144,6 +178,7 @@ async function persistSeed({ infoHash, name, files }) {
     setPersistIndex(idx);
   }
   console.log(LOG, "persisted", infoHash);
+  announce("Saved site for automatic re-seeding on reload.");
   renderRestored();
 }
 
@@ -151,8 +186,11 @@ async function unpersistSeed(infoHash) {
   await caches.delete(seedCache(infoHash));
   setPersistIndex(persistIndex().filter((x) => x.infoHash !== infoHash));
   console.log(LOG, "unpersisted", infoHash);
+  announce("Removed saved site from re-seed list.");
   renderRestored();
 }
+
+const restoredStats = new Map();
 
 async function restorePersisted() {
   for (const { infoHash, name } of persistIndex()) {
@@ -171,11 +209,24 @@ async function restorePersisted() {
         files.push(file);
       }
       if (!files.length) continue;
+      restoredStats.set(infoHash, "starting…");
+      renderRestored();
       getClient().seed(files, { name: name || undefined, announce: TRACKERS }, (t) => {
         if (t.infoHash.toLowerCase() !== infoHash.toLowerCase()) {
           console.warn(LOG, "persisted reseed infohash mismatch:", t.infoHash, "vs", infoHash);
+          restoredStats.set(infoHash, "hash mismatch");
+          renderRestored();
         } else {
           console.log(LOG, "re-seeding saved site", infoHash);
+          const updatePeerStat = () => {
+            restoredStats.set(
+              infoHash,
+              `${t.numPeers} peer${t.numPeers === 1 ? "" : "s"}`,
+            );
+            renderRestored();
+          };
+          updatePeerStat();
+          t.on("wire", updatePeerStat);
         }
       });
     } catch (e) {
@@ -196,13 +247,23 @@ function renderRestored() {
       a.target = "_blank";
       a.rel = "noopener noreferrer";
       a.textContent = name || infoHash.slice(0, 12) + "…";
+      const stat = restoredStats.get(infoHash);
+      if (stat) {
+        const badge = document.createElement("span");
+        badge.className = "muted";
+        badge.textContent = stat;
+        li.append(a, badge);
+      } else {
+        li.append(a);
+      }
       const rm = document.createElement("button");
       rm.type = "button";
       rm.className = "restored__remove";
       rm.title = "Stop keeping this alive";
+      rm.setAttribute("aria-label", `Stop keeping ${name || infoHash.slice(0, 12)} alive`);
       rm.textContent = "×";
       rm.addEventListener("click", () => unpersistSeed(infoHash));
-      li.append(a, rm);
+      li.append(rm);
       return li;
     }),
   );
@@ -408,12 +469,29 @@ function seed(files) {
       hashMs: Math.round(performance.now() - seedT0),
     });
     let firstPeer = false;
-    const url = shareUrl(torrent.infoHash);
-    urlEl.value = url;
-    openEl.href = url;
+    const urls = shareUrls(torrent.infoHash);
+    urlEl.value = urls.primary;
+    openEl.href = urls.primary;
+    if (altUrlEl && altShareLabelEl && altShareRowEl) {
+      if (urls.wildcardCapable) {
+        altShareLabelEl.textContent = "Path URL";
+        altUrlEl.value = urls.pathUrl;
+        altShareRowEl.hidden = false;
+        if (shareModeNoteEl) shareModeNoteEl.textContent = "Origin-isolated subdomain active";
+      } else {
+        altShareLabelEl.textContent = "Subdomain pattern";
+        altUrlEl.value = urls.subdomainUrl;
+        altShareRowEl.hidden = false;
+        if (shareModeNoteEl) {
+          shareModeNoteEl.textContent = "Path mode active on this host";
+        }
+      }
+    }
+    if (shareHashEl) shareHashEl.textContent = torrent.infoHash;
     shareEl.hidden = false;
     dotEl.classList.add("is-live");
     stateEl.textContent = generated ? "Seeding (file browser)" : "Seeding";
+    announce(`Site is live and seeding ${files.length} files.`);
 
     // Persist toggle + Web Share button, now that there is a share URL.
     lastSeed = { infoHash: torrent.infoHash, name, files };
@@ -445,6 +523,7 @@ function seed(files) {
       console.log(LOG, "peer connected, now", torrent.numPeers);
       if (!firstPeer) {
         firstPeer = true;
+        announce("First peer connected to your site.");
         track("seed-first-peer", {
           infoHash: torrent.infoHash,
           waitMs: Math.round(performance.now() - seedT0),
@@ -513,12 +592,26 @@ for (const input of [dirEl, filesInputEl]) {
   });
 }
 
-copyEl.addEventListener("click", async () => {
-  await navigator.clipboard.writeText(urlEl.value);
-  const label = copyEl.querySelector("span");
-  label.textContent = "Copied";
-  setTimeout(() => (label.textContent = "Copy"), 1400);
+copyEl.addEventListener("click", () => {
+  copyWithFeedback(urlEl.value, copyEl, "Copy", "Copied share URL to clipboard.");
 });
+
+if (copyAltEl && altUrlEl) {
+  copyAltEl.addEventListener("click", () => {
+    copyWithFeedback(altUrlEl.value, copyAltEl, "Copy", "Copied alternate URL to clipboard.");
+  });
+}
+
+if (copyHashEl && shareHashEl) {
+  copyHashEl.addEventListener("click", () => {
+    copyWithFeedback(
+      shareHashEl.textContent,
+      copyHashEl,
+      "Copy hash",
+      "Copied infohash to clipboard.",
+    );
+  });
+}
 
 // Programmatic seed hook, for automated testing (no upload click needed). Pass
 // [{path, content}] and it seeds them exactly like a dropped folder, resolving with the

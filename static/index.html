@@ -8,15 +8,21 @@
     <link rel="stylesheet" href="/styles.css">
   </head>
   <body>
-    <main>
+    <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
+
+    <header class="site-header">
       <h1>unhosted.dev</h1>
       <p class="lede">
         Drop a folder. It becomes a website, seeded from this tab over WebTorrent. Nothing is
         uploaded. This server never sees your files.
       </p>
+    </header>
 
-      <section id="restored" class="restored" hidden>
-        <h2>Re-seeding your saved sites</h2>
+    <main id="main-content" tabindex="-1">
+      <div id="liveAnnounce" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+      <section id="restored" class="restored" hidden aria-labelledby="restoredHeading">
+        <h2 id="restoredHeading">Re-seeding your saved sites</h2>
         <ul id="restoredList"></ul>
       </section>
 
@@ -36,17 +42,12 @@
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
         </svg>
         <p class="drop__title" id="dropTitle">Drop a folder here</p>
-        <p class="drop__hint">It needs an <code>index.html</code>.</p>
+        <p class="drop__hint">It needs an <code>index.html</code> (or we generate a file browser).</p>
 
-        <!--
-      Real <label for> elements: a label natively opens its input on click and tap, with no
-      JavaScript. The inputs are visually hidden but still focusable, so keyboard and screen
-      reader users get the control rather than a div pretending to be a button.
-    -->
         <div class="drop__actions">
           <span class="pick" id="pickDir">
             <input type="file" id="dir" class="sr-only" webkitdirectory directory multiple>
-            <label class="btn" for="dir">Choose folder</label>
+            <label class="btn btn--primary" for="dir">Choose folder</label>
           </span>
           <span class="pick">
             <input type="file" id="filePick" class="sr-only" multiple>
@@ -57,18 +58,18 @@
 
       <!-- Examples gallery + inline IDE. Hidden until ide.js enhances it, so no-JS still
            gets a working drop zone above. -->
-      <section id="examples" class="examples" hidden>
+      <section id="examples" class="examples" hidden aria-labelledby="examplesHeading">
         <div class="examples__head">
-          <h2>Or start from an example</h2>
+          <h2 id="examplesHeading">Or start from an example</h2>
           <button type="button" class="btn" id="newProject">Blank project</button>
         </div>
         <div class="gallery" id="gallery"></div>
       </section>
 
-      <section id="status" class="panel" hidden>
+      <section id="status" class="panel" hidden aria-labelledby="state">
         <div class="row">
-          <span class="dot" id="dot"></span>
-          <strong id="state">Hashing…</strong>
+          <span class="dot" id="dot" aria-hidden="true"></span>
+          <strong id="state" role="status" aria-live="polite">Hashing…</strong>
           <span class="spacer"></span>
           <span class="muted" id="stats"></span>
         </div>
@@ -77,7 +78,7 @@
           <label class="label" for="url">Your site is live while this tab stays open</label>
           <div class="row">
             <input id="url" class="url" readonly spellcheck="false">
-            <button type="button" id="copy" class="btn">
+            <button type="button" id="copy" class="btn btn--primary">
               <svg
                 viewBox="0 0 24 24"
                 fill="none"
@@ -148,6 +149,20 @@
               <span>Activity</span>
             </a>
           </div>
+
+          <div id="shareDetails" class="share-details">
+            <div class="share-details__row" id="altShareRow">
+              <span class="share-details__label" id="altShareLabel">Subdomain URL</span>
+              <input id="altUrl" class="url url--sm" readonly spellcheck="false" aria-labelledby="altShareLabel">
+              <button type="button" id="copyAlt" class="btn btn--sm"><span>Copy</span></button>
+            </div>
+            <div class="share-details__meta">
+              <span class="muted">Infohash: <code id="shareHash"></code></span>
+              <button type="button" id="copyHash" class="btn btn--sm"><span>Copy hash</span></button>
+              <span class="muted" id="shareModeNote"></span>
+            </div>
+          </div>
+
           <p class="warn">
             <svg
               viewBox="0 0 24 24"
@@ -164,8 +179,10 @@
                 d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"
               />
             </svg>
-            Close this tab and the site goes with it, unless someone else is still viewing it. That
-            is the deal: browsers cannot seed in the background.
+            <span>
+              Close this tab and the site goes with it, unless someone else is still viewing it.
+              That is the deal: browsers cannot seed in the background.
+            </span>
           </p>
 
           <label class="toggle">
@@ -175,10 +192,10 @@
           </label>
         </div>
 
-        <ul id="files" class="files"></ul>
+        <ul id="files" class="files" aria-label="Included files"></ul>
       </section>
 
-      <p id="error" class="error" hidden></p>
+      <p id="error" class="error" role="alert" hidden></p>
 
       <!-- Upload confirmation. A modal <dialog> (centered + focus-trapped via showModal),
            light-dismissable via closedby="any" with a JS fallback for Safari. -->
@@ -202,7 +219,7 @@
                 d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"
               />
             </svg>
-            Anyone with the link can open this, and it stays live only while this tab is open.
+            <span>Anyone with the link can open this, and it stays live only while this tab is open.</span>
           </p>
           <div class="confirm__actions">
             <button value="cancel" class="btn">Cancel</button>
@@ -210,58 +227,58 @@
           </div>
         </form>
       </dialog>
-
-      <!-- Inline IDE. A full-screen editor overlay: file list, code editor, sandboxed live
-           preview, and a Host button that seeds the files exactly like a dropped folder. -->
-      <div id="ide" class="ide" hidden role="dialog" aria-modal="true" aria-label="Site editor">
-        <header class="ide__bar">
-          <strong class="ide__title" id="ideTitle">New project</strong>
-          <span class="spacer"></span>
-          <button type="button" class="btn" id="ideAddFile">+ File</button>
-          <button type="button" class="btn btn--primary" id="ideHost">Host it</button>
-          <button type="button" class="btn" id="ideClose" aria-label="Close editor">Close</button>
-        </header>
-        <div class="ide__grid">
-          <aside class="ide__files">
-            <ul id="ideFileList" class="ide__filelist"></ul>
-          </aside>
-          <div class="ide__editwrap">
-            <textarea
-              id="ideCode"
-              class="ide__code"
-              spellcheck="false"
-              autocomplete="off"
-              autocapitalize="off"
-              wrap="off"
-              aria-label="File contents"
-            ></textarea>
-          </div>
-          <div class="ide__previewwrap">
-            <div class="ide__previewbar">
-              <span class="muted">Live preview</span>
-              <span class="spacer"></span>
-              <button type="button" class="btn btn--sm" id="ideRefresh">Refresh</button>
-            </div>
-            <iframe
-              id="idePreview"
-              class="ide__preview"
-              sandbox="allow-scripts allow-pointer-lock allow-modals"
-              title="Live preview"
-            ></iframe>
-          </div>
-        </div>
-        <p class="ide__note" id="ideNote">
-          Editing changes the content, and the content <em>is</em> the address — so every time you
-          host, you get a new URL. The old one keeps pointing at the old version.
-        </p>
-        <div class="ide__dropzone" id="ideDropzone" hidden>Drop files to add them</div>
-      </div>
-
-      <footer class="byline">
-        Peer-to-peer, ephemeral, and gone when you close the tab.
-        <a href="https://github.com/PaulKinlan/webtorrent-drop">Source</a>.
-      </footer>
     </main>
+
+    <footer class="byline">
+      Peer-to-peer, ephemeral, and gone when you close the tab.
+      <a href="https://github.com/PaulKinlan/webtorrent-drop">Source</a>.
+    </footer>
+
+    <!-- Inline IDE placed outside <header>/<main>/<footer> so background landmarks can be
+         marked inert cleanly when the editor dialog is open. -->
+    <div id="ide" class="ide" hidden role="dialog" aria-modal="true" aria-label="Site editor">
+      <header class="ide__bar">
+        <strong class="ide__title" id="ideTitle">New project</strong>
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="ideAddFile">+ File</button>
+        <button type="button" class="btn btn--primary" id="ideHost">Host it</button>
+        <button type="button" class="btn" id="ideClose" aria-label="Close editor">Close</button>
+      </header>
+      <div class="ide__grid">
+        <aside class="ide__files" aria-label="Project files">
+          <ul id="ideFileList" class="ide__filelist"></ul>
+        </aside>
+        <div class="ide__editwrap">
+          <textarea
+            id="ideCode"
+            class="ide__code"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+            wrap="off"
+            aria-label="File contents"
+          ></textarea>
+        </div>
+        <div class="ide__previewwrap">
+          <div class="ide__previewbar">
+            <span class="muted">Live preview</span>
+            <span class="spacer"></span>
+            <button type="button" class="btn btn--sm" id="ideRefresh">Refresh</button>
+          </div>
+          <iframe
+            id="idePreview"
+            class="ide__preview"
+            sandbox="allow-scripts allow-pointer-lock allow-modals"
+            title="Live preview"
+          ></iframe>
+        </div>
+      </div>
+      <p class="ide__note" id="ideNote">
+        Editing changes the content, and the content <em>is</em> the address — so every time you
+        host, you get a new URL. The old one keeps pointing at the old version.
+      </p>
+      <div class="ide__dropzone" id="ideDropzone" hidden>Drop files to add them</div>
+    </div>
 
     <!-- Telemetry first and standalone, so it still reports even if app.js fails to parse. -->
     <script type="module" src="/telemetry.js"></script>

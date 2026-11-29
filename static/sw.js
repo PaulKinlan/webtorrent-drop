@@ -13,9 +13,23 @@ const LOG = "[wt-sw]";
 const HEX40 = /^[0-9a-f]{40}$/i;
 const BASE32 = /^[a-z2-7]{32}$/i;
 
-function infoHash() {
+function infoHashFromHost() {
   const label = self.location.hostname.split(".")[0];
   return HEX40.test(label) || BASE32.test(label) ? label.toLowerCase() : null;
+}
+function resolveTarget(pathname) {
+  const hostHash = infoHashFromHost();
+  if (hostHash) {
+    if (isReserved(pathname)) return null;
+    return { hash: hostHash, key: pathname === "/" ? "/index.html" : pathname };
+  }
+  const first = pathname.slice(1).split("/")[0];
+  if (first && (HEX40.test(first) || BASE32.test(first))) {
+    const rest = pathname.slice(1 + first.length);
+    if (isReserved(rest)) return null;
+    return { hash: first.toLowerCase(), key: !rest || rest === "/" ? "/index.html" : rest };
+  }
+  return null;
 }
 const cacheName = (h) => `wtd-site-${h}`;
 const MANIFEST = "/__wtd/manifest";
@@ -96,16 +110,13 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin || req.method !== "GET") return;
-  const h = infoHash();
-  if (!h) return; // apex / drop page — not a site origin
-  if (isReserved(url.pathname)) return; // app asset → straight to network
-  event.respondWith(serve(req, url, h));
+  const target = resolveTarget(url.pathname);
+  if (!target) return;
+  event.respondWith(serve(req, target.key, target.hash));
 });
 
-async function serve(req, url, h) {
+async function serve(req, key, h) {
   const cache = await caches.open(cacheName(h));
-  // "/" and directory paths resolve to index.html.
-  const key = url.pathname === "/" ? "/index.html" : url.pathname;
   let res = await cache.match(key);
   if (!res && !key.split("/").pop().includes(".")) {
     res = await cache.match(key.replace(/\/+$/, "") + "/index.html");
@@ -152,5 +163,5 @@ async function injectReseed(res) {
   return new Response(html, { status: 200, statusText: "OK", headers });
 }
 
-console.log(LOG, "loaded for", self.location.hostname, "infohash:", infoHash());
+console.log(LOG, "loaded for", self.location.hostname, "host hash:", infoHashFromHost());
 void MANIFEST;
